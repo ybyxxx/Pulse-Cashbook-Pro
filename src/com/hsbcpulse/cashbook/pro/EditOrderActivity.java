@@ -40,9 +40,12 @@ public class EditOrderActivity extends Activity {
 
     private TextView tvDate, tvTitle, tvDelete, tvCashbackTotal, tvCashbackDetail, tvThresholdStatus, tvShopWorldStatus;
     private EditText etAmount, etNote, etRefund;
-    private Spinner spinnerCurrency;
+    private Spinner spinnerCurrency, spinnerRegion;
     private RadioGroup rgPayMethod;
-    private CheckBox cbPayConfirmed, cbDining;
+    private CheckBox cbPayConfirmed, cbDining, cbOnline, cbTravel;
+    private static final String[] REGION_CODES = {
+            Order.REGION_CN, Order.REGION_MO, Order.REGION_HK, Order.REGION_OS
+    };
     private LinearLayout layoutAttachments, layoutRefund, layoutQuickButtons;
 
     private final List<String> attachments = new java.util.ArrayList<>();
@@ -82,6 +85,14 @@ public class EditOrderActivity extends Activity {
                 this, android.R.layout.simple_spinner_dropdown_item, new String[]{"CNY", "HKD"});
         spinnerCurrency.setAdapter(currencyAdapter);
 
+        spinnerRegion = findViewById(R.id.spinner_region);
+        cbOnline = findViewById(R.id.cb_online);
+        cbTravel = findViewById(R.id.cb_travel);
+        ArrayAdapter<String> regionAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"中国内地", "澳门", "香港", "海外"});
+        spinnerRegion.setAdapter(regionAdapter);
+
         // 加载已有订单
         if (orderId > 0) {
             order = db.getOrder(orderId);
@@ -98,11 +109,15 @@ public class EditOrderActivity extends Activity {
             checkPayMethod(order.payMethod);
             cbPayConfirmed.setChecked(order.payConfirmed);
             cbDining.setChecked(order.dining);
+            spinnerRegion.setSelection(regionIndex(order.region));
+            cbOnline.setChecked(order.isOnline());
+            cbTravel.setChecked(order.travelBooking);
             attachments.addAll(order.attachments);
         } else {
             order = new Order();
             tvDate.setText(today());
             spinnerCurrency.setSelection(0); // 默认 CNY
+            spinnerRegion.setSelection(0);   // 默认 中国内地
         }
 
         updateConfirmVisibility();
@@ -145,6 +160,22 @@ public class EditOrderActivity extends Activity {
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 refreshCalc();
             }
+        });
+        spinnerRegion.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                refreshCalc();
+            }
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        cbOnline.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) { refreshCalc(); }
+        });
+        cbTravel.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) { refreshCalc(); }
         });
 
         findViewById(R.id.tv_back).setOnClickListener(new View.OnClickListener() {
@@ -234,7 +265,7 @@ public class EditOrderActivity extends Activity {
             if (Order.PAY_ALIPAY_WECHAT.equals(m)) {
                 cbPayConfirmed.setText("已自行确认：此笔可参与赏世界活动");
             } else {
-                cbPayConfirmed.setText("已自行确认：此笔跳转云闪付可享 +2%");
+                cbPayConfirmed.setText(R.string.cb_pay_confirmed);
             }
         }
         if (!needs) cbPayConfirmed.setChecked(false);
@@ -265,6 +296,10 @@ public class EditOrderActivity extends Activity {
         o.payMethod = selectedPayMethod();
         o.payConfirmed = cbPayConfirmed.isChecked();
         o.dining = cbDining.isChecked();
+        int ridx = Math.max(0, Math.min(spinnerRegion.getSelectedItemPosition(), REGION_CODES.length - 1));
+        o.region = REGION_CODES[ridx];
+        o.channel = cbOnline.isChecked() ? Order.CHANNEL_ONLINE : Order.CHANNEL_OFFLINE;
+        o.travelBooking = cbTravel.isChecked();
         o.attachments = new java.util.ArrayList<>(attachments);
         o.cardId = cardId;
         return o;
@@ -278,70 +313,73 @@ public class EditOrderActivity extends Activity {
         }
     }
 
-    /** 当月（按订单日期所在月）累计与达标状态。 */
-    private boolean thresholdMetFor(Order o) {
-        String monthKey = o.date.length() >= 7 ? o.date.substring(0, 7) : today().substring(0, 7);
-        boolean sw = Prefs.isShopWorld(this, yearOf(o.date));
-        double[] stats = db.monthStats(monthKey, cardId, sw);
-        double total = stats[0];
-        if (orderId > 0) {
-            Order old = db.getOrder(orderId);
-            if (old != null) total -= old.netAmount();
+    private int regionIndex(String region) {
+        for (int i = 0; i < REGION_CODES.length; i++) {
+            if (REGION_CODES[i].equals(region)) return i;
         }
-        total += o.netAmount();
-        return total >= Cashback.threshold();
+        return 0;
     }
 
+    private boolean overlapsYear(RewardActivity a, int yr) {
+        String ys = yr + "-01-01", ye = yr + "-12-31";
+        String st = a.startsOn == null || a.startsOn.isEmpty() ? "0000-01-01" : a.startsOn;
+        String en = a.endsOn == null || a.endsOn.isEmpty() ? "9999-12-31" : a.endsOn;
+        return en.compareTo(ys) >= 0 && st.compareTo(ye) <= 0;
+    }
+
+    private String registrationSummary(int yr) {
+        RuleSet rs = Cashback.rules();
+        StringBuilder sb = new StringBuilder("活动登记：");
+        boolean any = false;
+        for (RewardActivity a : rs.activities) {
+            if (!a.requiresOptIn) continue;
+            if (!overlapsYear(a, yr)) continue;
+            boolean ok;
+            if (RewardActivity.OPTIN_LEGACY.equals(a.optInRule)) ok = Prefs.isShopWorld(this, yr);
+            else ok = !Prefs.getRegDate(this, a.id).isEmpty();
+            if (any) sb.append("  ");
+            sb.append(a.name).append(ok ? " ✓" : " ✗");
+            any = true;
+        }
+        return any ? sb.toString() : "活动登记：本年度无需登记";
+    }
+
+    /** 实时预览：把草稿放进全年订单重算，结果与账单列表口径完全一致。 */
     private void refreshCalc() {
         Order o = collect();
-        boolean met = thresholdMetFor(o);
-        boolean sw = Prefs.isShopWorld(this, yearOf(o.date));
-
-        // 各项额度剩余（编辑时排除自身）
-        double payRemaining = Cashback.payCap();
-        double worldRemaining = Cashback.worldCap();
-        double diningRemaining = Cashback.diningCap();
-        try {
-            int yr = yearOf(o.date);
-            List<Order> yearOrders = db.getOrdersByYearLight(yr, cardId);
-            // 升序排列
-            yearOrders.sort((a, b) -> {
-                int cmp = a.date.compareTo(b.date);
-                if (cmp != 0) return cmp;
-                return Long.compare(a.createdAt, b.createdAt);
-            });
-            double[] caps = Cashback.capUsageBefore(yearOrders, o.date, orderId, sw, met);
-            payRemaining = Math.max(0, Cashback.payCap() - caps[0]);
-            worldRemaining = Math.max(0, Cashback.worldCap() - caps[1]);
-            diningRemaining = Math.max(0, Cashback.diningCap() - caps[2]);
-        } catch (Exception ignored) {}
-
-        double cb = Cashback.cashbackOf(o, met, sw, payRemaining, worldRemaining, diningRemaining);
-        tvCashbackTotal.setText(o.currencySymbol() + Cashback.format(cb));
-        tvCashbackDetail.setText(Cashback.breakdown(o, met, sw, payRemaining, worldRemaining, diningRemaining));
-
         int yr = yearOf(o.date);
-        if (sw && !o.shopWorldEligible()) {
-            tvShopWorldStatus.setText("赏世界 2%：" + yr + " 年度已报名 · 支付宝/微信默认不参与（可自行确认）");
-        } else if (sw) {
-            tvShopWorldStatus.setText("赏世界 2%：" + yr + " 年度已报名，本单生效");
-        } else {
-            tvShopWorldStatus.setText("赏世界 2%：" + yr + " 年度未报名（主页可开关）");
+        long draftId = orderId > 0 ? orderId : -999L;
+        o.id = draftId;
+
+        boolean sw = Prefs.isShopWorld(this, yr);
+        RegState regs = Prefs.regState(this, Cashback.rules(), yr);
+        regs.legacyOptIn = sw;
+
+        List<Order> yearOrders = db.getOrdersByYearLight(yr, cardId);
+        List<Order> calc = new java.util.ArrayList<>();
+        for (Order x : yearOrders) {
+            if (x.id != draftId) calc.add(x);
         }
+        calc.add(o);
+
+        Cashback.OrderResult res = null;
+        try {
+            java.util.Map<Long, Cashback.OrderResult> map = Cashback.computeYear(calc, regs);
+            res = map.get(draftId);
+        } catch (Exception ignored) {}
+        double cb = res != null ? res.cashback : 0;
+        tvCashbackTotal.setText(o.currencySymbol() + Cashback.format(cb));
+        tvCashbackDetail.setText(Cashback.explain(o, res, calc, regs));
+
+        tvShopWorldStatus.setText(registrationSummary(yr));
 
         String monthKey = o.date.length() >= 7 ? o.date.substring(0, 7) : today().substring(0, 7);
-        double[] stats = db.monthStats(monthKey, cardId, sw);
-        double total = stats[0];
-        if (orderId > 0) {
-            Order old = db.getOrder(orderId);
-            if (old != null) total -= old.netAmount();
+        double total = 0;
+        for (Order x : calc) {
+            if (x.date != null && x.date.startsWith(monthKey)) total += x.netAmount();
         }
-        total += o.netAmount();
-        if (total >= Cashback.threshold()) {
-            tvThresholdStatus.setText("本月累计 " + Cashback.format(total) + " / " + Cashback.n0(Cashback.threshold()) + " ✔ 已达标");
-        } else {
-            tvThresholdStatus.setText("本月累计 " + Cashback.format(total) + " / " + Cashback.n0(Cashback.threshold()) + " · 还差 " + Cashback.format(Cashback.threshold() - total));
-        }
+        total = Cashback.round2(total);
+        tvThresholdStatus.setText("本月累计（本卡）" + Cashback.format(total));
     }
 
     private void save() {

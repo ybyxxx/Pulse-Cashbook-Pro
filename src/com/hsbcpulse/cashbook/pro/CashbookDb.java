@@ -21,7 +21,7 @@ import java.util.Set;
 public class CashbookDb extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "pulse_cashbook_pro.db";
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
 
     /**
      * 全局数据版本号：任何 CashbookDb 实例执行写操作都会 +1。
@@ -62,6 +62,9 @@ public class CashbookDb extends SQLiteOpenHelper {
                 "dining INTEGER DEFAULT 0," +
                 "refund_amount REAL NOT NULL DEFAULT 0," +
                 "card_id INTEGER NOT NULL DEFAULT 1," +
+                "region TEXT DEFAULT ''," +
+                "channel TEXT DEFAULT ''," +
+                "travel_booking INTEGER DEFAULT 0," +
                 "created_at INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE attachments (" +
                 "_id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -117,6 +120,12 @@ public class CashbookDb extends SQLiteOpenHelper {
             cv.put("created_at", System.currentTimeMillis());
             db.insert("cards", null, cv);
         }
+        if (oldVersion < 5) {
+            // v4 -> v5：2027 规则所需的交易地区、渠道、旅行预订标记
+            db.execSQL("ALTER TABLE orders ADD COLUMN region TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE orders ADD COLUMN channel TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE orders ADD COLUMN travel_booking INTEGER DEFAULT 0");
+        }
     }
 
     // ---------- 增 ----------
@@ -133,6 +142,9 @@ public class CashbookDb extends SQLiteOpenHelper {
         cv.put("pay_confirmed", o.payConfirmed ? 1 : 0);
         cv.put("dining", o.dining ? 1 : 0);
         cv.put("card_id", o.cardId > 0 ? o.cardId : 1);
+        cv.put("region", o.region == null ? "" : o.region);
+        cv.put("channel", o.channel == null ? "" : o.channel);
+        cv.put("travel_booking", o.travelBooking ? 1 : 0);
         cv.put("created_at", o.createdAt > 0 ? o.createdAt : System.currentTimeMillis());
         long id = db.insert("orders", null, cv);
         saveAttachments(id, o.attachments);
@@ -154,6 +166,9 @@ public class CashbookDb extends SQLiteOpenHelper {
         cv.put("pay_confirmed", o.payConfirmed ? 1 : 0);
         cv.put("dining", o.dining ? 1 : 0);
         cv.put("card_id", o.cardId > 0 ? o.cardId : 1);
+        cv.put("region", o.region == null ? "" : o.region);
+        cv.put("channel", o.channel == null ? "" : o.channel);
+        cv.put("travel_booking", o.travelBooking ? 1 : 0);
         cv.put("created_at", o.createdAt);
         db.insertWithOnConflict("orders", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
         saveAttachments(o.id, o.attachments);
@@ -214,6 +229,9 @@ public class CashbookDb extends SQLiteOpenHelper {
         cv.put("pay_confirmed", o.payConfirmed ? 1 : 0);
         cv.put("dining", o.dining ? 1 : 0);
         cv.put("card_id", o.cardId > 0 ? o.cardId : 1);
+        cv.put("region", o.region == null ? "" : o.region);
+        cv.put("channel", o.channel == null ? "" : o.channel);
+        cv.put("travel_booking", o.travelBooking ? 1 : 0);
         return cv;
     }
 
@@ -230,6 +248,9 @@ public class CashbookDb extends SQLiteOpenHelper {
         cv.put("pay_method", o.payMethod == null ? "" : o.payMethod);
         cv.put("pay_confirmed", o.payConfirmed ? 1 : 0);
         cv.put("dining", o.dining ? 1 : 0);
+        cv.put("region", o.region == null ? "" : o.region);
+        cv.put("channel", o.channel == null ? "" : o.channel);
+        cv.put("travel_booking", o.travelBooking ? 1 : 0);
         int rows = db.update("orders", cv, "_id=?", new String[]{String.valueOf(o.id)});
         db.delete("attachments", "order_id=?", new String[]{String.valueOf(o.id)});
         saveAttachments(o.id, o.attachments);
@@ -358,6 +379,11 @@ public class CashbookDb extends SQLiteOpenHelper {
         o.payMethod = Order.normalizePayMethod(pm);
         o.payConfirmed = c.getInt(c.getColumnIndexOrThrow("pay_confirmed")) == 1;
         o.dining = c.getInt(c.getColumnIndexOrThrow("dining")) == 1;
+        try { o.region = c.getString(c.getColumnIndexOrThrow("region")); } catch (Exception e) { o.region = ""; }
+        try { o.channel = c.getString(c.getColumnIndexOrThrow("channel")); } catch (Exception e) { o.channel = ""; }
+        try { o.travelBooking = c.getInt(c.getColumnIndexOrThrow("travel_booking")) == 1; } catch (Exception e) { o.travelBooking = false; }
+        if (o.region == null) o.region = "";
+        if (o.channel == null) o.channel = "";
         try {
             o.cardId = c.getLong(c.getColumnIndexOrThrow("card_id"));
         } catch (Exception e) {
@@ -492,12 +518,14 @@ public class CashbookDb extends SQLiteOpenHelper {
             resultCache.clear();
             cacheRevision = rev;
         }
-        String key = year + "|" + cardId + "|" + shopWorldActive;
+        RegState regs = Prefs.regState(context, Cashback.rules(), year);
+        regs.legacyOptIn = shopWorldActive;
+        String key = year + "|" + cardId + "|" + regs.fingerprint();
         java.util.Map<Long, Cashback.OrderResult> cached = resultCache.get(key);
         if (cached != null) return cached;
 
         java.util.Map<Long, Cashback.OrderResult> computed =
-                Cashback.computeYear(getOrdersByYearLight(year, cardId), shopWorldActive);
+                Cashback.computeYear(getOrdersByYearLight(year, cardId), regs);
         resultCache.put(key, computed);
         return computed;
     }

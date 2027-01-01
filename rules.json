@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 1,
-  "version": "2026.11.1",
-  "updatedAt": "2026-11-10",
+  "schemaVersion": 2,
+  "version": "2027.1.1",
+  "updatedAt": "2027-01-01",
   "baseRate": 0.004,
   "diningThreshold": 1200,
   "activities": [
@@ -10,13 +10,19 @@
       "name": "支付加成 2%",
       "type": "PAY_BONUS",
       "rate": 0.02,
-      "startsOn": "2026-01-01",
+      "startsOn": "2000-01-01",
       "endsOn": "2026-12-31",
       "capScope": "YEAR",
       "capAmount": 80000,
       "capLimitType": "SPEND",
-      "payMethods": ["applepay", "unionqr", "jumpunion"],
-      "confirmMethods": ["jumpunion"],
+      "payMethods": [
+        "applepay",
+        "unionqr",
+        "jumpunion"
+      ],
+      "confirmMethods": [
+        "jumpunion"
+      ],
       "requiresOptIn": false,
       "enabled": true
     },
@@ -25,15 +31,20 @@
       "name": "赏世界 2%",
       "type": "SHOP_WORLD",
       "rate": 0.02,
-      "startsOn": "2026-01-01",
+      "startsOn": "2000-01-01",
       "endsOn": "2026-12-31",
       "capScope": "YEAR",
       "capAmount": 100000,
       "capLimitType": "SPEND",
       "payMethods": [],
-      "excludeMethods": ["alipaywechat"],
-      "confirmMethods": ["alipaywechat"],
+      "excludeMethods": [
+        "alipaywechat"
+      ],
+      "confirmMethods": [
+        "alipaywechat"
+      ],
       "requiresOptIn": true,
+      "optInRule": "LEGACY",
       "enabled": true
     },
     {
@@ -41,7 +52,7 @@
       "name": "餐饮加码 3%",
       "type": "DINING",
       "rate": 0.03,
-      "startsOn": "2026-01-01",
+      "startsOn": "2000-01-01",
       "endsOn": "2026-12-31",
       "capScope": "MONTH",
       "capAmount": 80,
@@ -51,6 +62,138 @@
       "payMethods": [],
       "requiresOptIn": false,
       "enabled": true
+    },
+    {
+      "id": "pulse_special_2027",
+      "name": "Pulse 特别奖赏 2.6%",
+      "type": "PAY_BONUS",
+      "rate": 0.026,
+      "startsOn": "2027-01-01",
+      "endsOn": "2027-12-31",
+      "capScope": "MONTH",
+      "capAmount": 100,
+      "capLimitType": "REBATE",
+      "minMonthlySpend": 3000,
+      "thresholdBasis": "ELIGIBLE",
+      "thresholdTiming": "AFTER",
+      "regions": [
+        "CN",
+        "MO"
+      ],
+      "payMethods": [
+        "applepay",
+        "unionqr",
+        "jumpunion"
+      ],
+      "confirmMethods": [
+        "jumpunion"
+      ],
+      "requiresOptIn": true,
+      "optInRule": "REGISTER_DAY",
+      "enabled": true
+    },
+    {
+      "id": "redhot_dining_mainland_2027",
+      "name": "最红签账奖赏 · 内地餐饮 3%",
+      "type": "DINING",
+      "rate": 0.03,
+      "startsOn": "2027-01-01",
+      "endsOn": "2027-06-30",
+      "capScope": "MONTH",
+      "capAmount": 80,
+      "capLimitType": "REBATE",
+      "minMonthlySpend": 1200,
+      "thresholdBasis": "REGION",
+      "thresholdRegions": [
+        "CN"
+      ],
+      "thresholdTiming": "MONTH_TOTAL",
+      "diningOnly": true,
+      "regions": [
+        "CN"
+      ],
+      "payMethods": [],
+      "excludeMethods": [
+        "alipaywechat"
+      ],
+      "requiresOptIn": true,
+      "optInRule": "REGISTER_DAY",
+      "enabled": true
+    },
+    {
+      "id": "shop_world_2027",
+      "name": "最红自主奖赏 · 赏世界 2%",
+      "type": "SHOP_WORLD",
+      "rate": 0.02,
+      "startsOn": "2027-01-01",
+      "endsOn": "2027-12-31",
+      "capScope": "YEAR",
+      "capAmount": 100000,
+      "capLimitType": "SPEND",
+      "regions": [
+        "OS",
+        "CN",
+        "MO"
+      ],
+      "payMethods": [],
+      "excludeMethods": [
+        "alipaywechat"
+      ],
+      "confirmMethods": [
+        "alipaywechat"
+      ],
+      "requiresOptIn": true,
+      "optInRule": "PLUS_3_WORKDAYS",
+      "enabled": true
+    }
+  ],
+  "programs": [
+    {
+      "id": "travel_guru_2027",
+      "type": "GURU",
+      "name": "Travel Guru",
+      "regStartsOn": "2027-01-05",
+      "regEndsOn": "2027-02-12",
+      "membershipMonths": 12,
+      "regions": [
+        "OS",
+        "MO"
+      ],
+      "offlineOnly": true,
+      "excludePayMethods": [
+        "alipaywechat"
+      ],
+      "bookingMinAmount": 800,
+      "unlock": {
+        "consecutiveMonths": 3,
+        "minSpend": 8000
+      },
+      "tiers": [
+        {
+          "id": "GO",
+          "name": "GO 级旅人",
+          "rate": 0.03,
+          "capAmount": 500,
+          "minSpend": 0,
+          "minBookings": 0
+        },
+        {
+          "id": "GING",
+          "name": "GING 级旅人",
+          "rate": 0.04,
+          "capAmount": 1200,
+          "minSpend": 30000,
+          "minBookings": 3
+        },
+        {
+          "id": "GURU",
+          "name": "GURU 级旅人",
+          "rate": 0.06,
+          "capAmount": 2200,
+          "minSpend": 70000,
+          "minBookings": 6
+        }
+      ]
     }
   ]
 }

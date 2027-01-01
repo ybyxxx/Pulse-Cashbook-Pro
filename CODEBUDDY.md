@@ -1,25 +1,26 @@
 # PulseCashbook Pro — 工程交接文档（分支）
 
 > 汇丰 Pulse 信用卡返现记账 Android 应用 —— **Pro 分支**。本地记账 + 规则服务端下发。
-> 当前版本 v2.2.2（build 25） · minSdk 26 / targetSdk 35 · 包名 `com.hsbcpulse.cashbook.pro`
+> 当前版本 v2.3.2（build 27） · minSdk 26 / targetSdk 35 · 包名 `com.hsbcpulse.cashbook.pro`
+> 规则 schemaVersion = 2（2027 新规，含 Travel Guru）；2026 旧规则保留用于历史回算。
 >
 > **与主线的关系**：本目录是从主线 `PulseCashbook/`（v1.5.0 / build 9）完整复制的独立分支，
 > 改包名后可与主线 APK 同时安装、数据互不干扰。主线不因分支改动而变更。
 
 ## 〇、分支相对主线的差异
 
-| 项 | 主线 v1.5.0 | 分支 v2.2.2 |
+| 项 | 主线 v1.5.0 | 分支 v2.2.1 |
 |---|---|---|
 | 包名 | `com.hsbcpulse.cashbook` | `com.hsbcpulse.cashbook.pro` |
 | 应用名 | Pulse 返现记账 | Pulse 账本 Pro |
-| 版本 | 1.5.0 / build 9 | 2.2.2 / build 25 |
-| 数据库 | v3（orders + attachments） | **v4**（+ cards 表，orders.card_id） |
+| 版本 | 1.5.0 / build 9 | 2.3.2 / build 27 |
+| 数据库 | v3（orders + attachments） | **v5**（cards / orders+region+channel+travel_booking / attachments） |
 | 多卡片 | 不支持（单卡） | **支持**：卡片增删改、主页切换、按卡隔离账单/迎新/额度 |
 | 导出 | 无 | **CSV + JSON**（ACTION_CREATE_DOCUMENT，免权限） |
-| 返现规则 | 写死在 `Cashback` 里 | **规则集驱动**：`RuleSet`/`RewardActivity`/`RuleEngine`，服务端下发 + 内置兜底 |
+| 返现规则 | 写死在 `Cashback` 里 | **规则集驱动 v2**：`RuleSet`/`RewardActivity`/`RuleEngine` + `GuruProgram`/`GuruEngine`（Travel Guru）；门槛口径/地区/渠道/登记生效日 |
 | 网络 | 无 | 仅 HTTPS GET 拉规则（`RulesStore`），不上传任何数据 |
 | 统计性能 | 每次刷新重复 computeYear + 逐单查附件 | **年度结果缓存 + 轻量查询** |
-| 测试 | LogicTest 56 + WelcomeTest 24 | 上述 80 项 + ExportTest 28 + RuleEngineTest 50 + RulesFileTest 39 + **ImportTest 35** |
+| 测试 | LogicTest 56 + WelcomeTest 24 | 56+24+ExportTest 31+RuleEngineTest 50+RulesFileTest 92+ImportTest 38+Rule2027Test 82+**ProgressTest 57** = 410 |
 | 产物 | `PulseCashbook.apk` | `PulseCashbookPro.apk` |
 
 ## 一、架构总览
@@ -42,9 +43,18 @@ PulseCashbook-New/
 │   ├── Welcome.java             # 迎新活动纯逻辑引擎（60日窗口/8000签账/QR加码）
 │   ├── Cashback.java            # 返现门面（保留旧 API，内部委托 RuleEngine）
 │   ├── RuleSet.java             # 【新增】规则集：解析 + 校验 + 内置兜底
-│   ├── RewardActivity.java      # 【新增】单条活动：费率/有效期/额度/资格
-│   ├── RuleEngine.java          # 【新增】规则驱动计算（年度批量/单笔/额度占用）
-│   ├── BuiltinRules.java        # 【新增】内置规则 JSON（= v1.5 口径，断网兜底）
+│   ├── RewardActivity.java      # 单条活动：费率/有效期/额度/资格/地区/渠道/门槛口径/报名规则
+│   ├── RuleEngine.java          # 规则驱动计算（年度批量/单笔/额度占用；2027 门槛口径/地区/渠道/登记生效日）
+│   ├── GuruProgram.java         # 【v2.3.0】Travel Guru 会员计划规则（登记期/地区/等级/上限）
+│   ├── GuruTier.java            # 【v2.3.0】Guru 等级（费率/上限/升级门槛）
+│   ├── GuruEngine.java          # 【v2.3.0】Guru 自动推演（下月1日升级/不可跳级/升级清零/GO 解锁）+ 手动覆盖
+│   ├── RegState.java            # 【v2.3.0】报名登记状态（登记日期/旧版开关/Guru 覆盖）+ 缓存指纹
+│   ├── RewardMax.java           # 最高优惠上限与最佳回赠场景计算（纯 JVM；Scenario.rate 为分数口径，展示走 RuleEngine.pct）
+│   ├── RewardProgress.java       # 【v2.3.1】我的进度：月门槛/月上限/年度额度/Guru 等级进度（纯 JVM）
+│   ├── RewardsActivity.java     # 【v2.3.0】活动与登记：各活动登记开关/登记日期/生效日 + Guru 等级
+│   ├── MaxRewardActivity.java   # 【v2.3.0】最高优惠上限页（环图构成 + 最佳场景条形图）
+│   ├── HBarChartView.java       # 【v2.3.0】横向条形图（Canvas）
+│   ├── BuiltinRules.java        # 内置规则 JSON（2026 历史 + 2027 现行，断网兜底）
 │   ├── RulesStore.java          # 【新增】规则同步：HTTP GET + 校验 + 缓存 + 注入
 │   ├── MiniJson.java            # 【新增】零依赖 JSON 解析（org.json 不能进单测）
 │   ├── Order.java               # 订单模型（含 cardId/支付资格判断/旧值映射/净额）
@@ -68,8 +78,10 @@ PulseCashbook-New/
     ├── WelcomeTest.java         # 迎新引擎测试（24项）
     ├── ExportTest.java          # 导出格式测试（28项）
     ├── RuleEngineTest.java      # 规则引擎测试（50项：生效期/额度/脏数据/注入）
-    ├── RulesFileTest.java       # 仓库 rules.json 校验（39项：可解析 + 与内置口径逐字段一致）
-    └── ImportTest.java          # 恢复测试（35项：往返一致 / 脏数据跳过 / 去重键）
+    ├── RulesFileTest.java       # 仓库 rules.json 校验（92项：与内置逐字段一致 + 2027 新字段/Guru）
+    ├── ImportTest.java          # 恢复测试（38项：往返一致 / 脏数据跳过 / 去重键）
+    ├── Rule2027Test.java        # 2027 规则测试（82项：特别奖赏/内地餐饮/赏世界/Guru/最高优惠）
+    └── ProgressTest.java        # 【v2.3.1】进度测试（37项：门槛/月上限/年度额度/Guru）
 ```
 
 ## 二、技术栈
@@ -78,7 +90,7 @@ PulseCashbook-New/
 |---|---|---|
 | 语言 | Java 11（`--release 11`） | 纯 Java，无 Kotlin |
 | UI | android.widget.* 纯框架控件 | **禁止 AndroidX / Support Library** |
-| 数据 | SQLite（SQLiteOpenHelper v4：cards / orders / attachments） | 本地单文件 DB，`pulse_cashbook_pro.db` |
+| 数据 | SQLite（SQLiteOpenHelper v5：cards / orders（+region/channel/travel_booking）/ attachments） | 本地单文件 DB，`pulse_cashbook_pro.db` |
 | 加密 | Android Keystore AES-GCM | 卡片敏感信息（卡号/CVV/有效期） |
 | 图表 | Canvas 自绘（DonutView / DailyBarsView） | 不引入图表库 |
 | 网络 | `HttpURLConnection` + `MiniJson` | 仅拉取规则 JSON；无 OkHttp/Retrofit；不引 org.json（纯 JVM 单测不可用） |
@@ -95,7 +107,7 @@ cd PulseCashbook-New && bash build.sh
 
 # 运行纯 JVM 测试（不需要 Android 设备）
 cd PulseCashbook-New
-JDK="C:/Users/GAFA2279/WorkBuddy/2026-11-09-12-47-17/android-toolchain/jdk-extract/jdk-17.0.13+11"
+JDK="C:/Users/Administrator/toolchain/jdk17/jdk-17.0.21.1+2"   # 按本机 JDK17 路径调整
 $JDK/bin/javac.exe -encoding UTF-8 --release 11 \
   -d build/test-classes \
   src/com/hsbcpulse/cashbook/pro/Order.java \
@@ -116,11 +128,8 @@ $JDK/bin/java.exe -cp build/test-classes RuleEngineTest
 $JDK/bin/java.exe -cp build/test-classes RulesFileTest   # 需在项目根目录运行
 $JDK/bin/java.exe -cp build/test-classes ImportTest
 
-# 发布 APK 到 GitHub Release（需要 PAT，脚本在工作空间根）
-python release_github.py .gh-token.txt
-
 # 验证 APK 版本
-TC="C:/Users/GAFA2279/WorkBuddy/2026-11-09-12-47-17/android-toolchain"
+TC="C:/Users/Administrator/toolchain/android-sdk"
 $TC/sdk/build-tools/35.0.0/aapt2.exe dump badging PulseCashbookPro.apk | head -3
 ```
 
@@ -171,11 +180,17 @@ $TC/sdk/build-tools/35.0.0/aapt2.exe dump badging PulseCashbookPro.apk | head -3
     - 需要「说明 + 多选一 + 确认」时，用 `setView()` 自定义视图（TextView + RadioGroup）+ `setPositiveButton()`，
       或拆成两步对话框；不要在同一个 Builder 上混用 message/items。
     - 有破坏性的选项（覆盖恢复、删除）必须走独立二次确认，不要在列表里点一下就直接执行。
-15. **发布（v2.2.2 起）**：
-    - **APK 不进 git**（`.gitignore` 已排除）。安装包走 GitHub Release 资产，标签 `v<versionName>`，
-      同一版本重复发布会先删旧资产再上传。
-    - 推送代码用 `push_github.py`，发布安装包用 `release_github.py`，两者都读 `.gh-token.txt`（工作空间根，仓库外）。
-    - 发布说明取自 `strings.xml` 中 `about_changelog` 的最新一版，所以**更新日志要写清楚**。
+15. **2027 规则与 Travel Guru（v2.3.0）**：
+    - 规则文件 `schemaVersion=2`；`rules.json` 与 `BuiltinRules.java` 同源生成，改规则两处一起改（RulesFileTest 会校验一致性）。
+    - 订单新增字段：`region`（CN/MO/HK/OS，空=未指定）、`channel`（offline/online，空按到店）、`travelBooking`；DB v5 迁移已加列，导出/恢复同步。
+    - 多卡仍**按卡独立**计算（不按持卡人合并）——用户确认保留，以适配多人/家人共用一个 App。
+    - 特别奖赏 `thresholdTiming=AFTER`：把累计推过门槛的那一笔本身不享，之后才享；登记日前的交易不计入累计。
+    - 赏世界 2027 资格 = region ∈ {OS,CN,MO}（外币/非港币）+ 登记后 3 个工作日生效；香港不计。
+    - 内地餐饮 2027：仅 2027-01-01~06-30；门槛是「当月内地合资格签账（BASIS_REGION CN）≥1,200」，达标后当月内地餐饮享 3%，月上限 80。
+    - Travel Guru：只计 region ∈ {OS,MO}、到店、非电子钱包；内地/香港/线上不计；等级自动推演（下月 1 日生效、每月最多升一级、升级清零）+ 手动覆盖（C 方案）；GO 3% 需连续 N 个历月累计达标后次月 1 日解锁；上限按等级分别年度封顶。
+    - `RuleEngine.COMP_COUNT=5`（新增 COMP_GURU）；明细页/环图/CSV/JSON 均已含第 5 项。
+    - 登记状态存 Prefs：`reg_<activityId>` = 登记日期；旧版 `shopworld_<year>` 仅 2026 LEGACY 活动用；缓存 key 含 `RegState.fingerprint()`，改动登记即自动失效。
+    - 实时预览（编辑页）用「把草稿放进全年订单重算」得到结果，保证与列表/明细口径一致；不再用旧的单笔公式。
 
 
 ## 五、明确禁止事项

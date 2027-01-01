@@ -46,6 +46,9 @@ public class ImportTest {
         // 逐字段比对（导出按日期升序，恢复后顺序一致）
         Order a = r.orders.get(0);
         check("往返：最早日期在前", a.date, "2026-09-30");
+        check("往返：地区", a.region, Order.REGION_CN);
+        check("往返：渠道", a.channel, Order.CHANNEL_OFFLINE);
+        check("往返：旅行预订默认 false", a.travelBooking, false);
         Order c = r.orders.get(2);
         check("往返：日期", c.date, "2026-11-01");
         check("往返：金额", c.amount, 128.5);
@@ -119,6 +122,8 @@ public class ImportTest {
         o.amount = amount;
         o.refundAmount = refund;
         o.currency = currency;
+        o.region = Order.REGION_CN;
+        o.channel = Order.CHANNEL_OFFLINE;
         o.payMethod = pay;
         o.payConfirmed = confirmed;
         o.dining = dining;

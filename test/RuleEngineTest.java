@@ -36,8 +36,8 @@ public class RuleEngineTest {
 
     private static void parseBuiltin() {
         RuleSet rs = RuleSet.builtin();
-        check("内置规则版本", rs.version, "builtin-1.5.0");
-        check("内置活动数量", rs.activities.size(), 3);
+        check("内置规则版本", rs.version, "builtin-2027.1.1");
+        check("内置活动数量", rs.activities.size(), 6);
         check("内置基础费率", rs.baseRate, 0.004);
         check("内置餐饮门槛", rs.diningThreshold, 1200.0);
         check("内置支付额度", Cashback.payCap(), 80000.0);
@@ -51,23 +51,23 @@ public class RuleEngineTest {
     // ---------- 脏数据必须被拒绝 ----------
 
     private static void rejectBadRules() {
-        check("拒绝 schemaVersion 2", reject(rules("2", payAct("p", 0.02, "2026-01-01", "2026-12-31", ""))), true);
-        check("拒绝空活动列表", reject(rules("1", "")), true);
-        check("拒绝负费率", reject(rules("1", payAct("p", -0.1, "2026-01-01", "2026-12-31", ""))), true);
-        check("拒绝未知类型", reject(rules("1", act("p", "UNKNOWN", 0.02, "2026-01-01", "2026-12-31", ""))), true);
-        check("拒绝重复 id", reject(rules("1",
+        check("拒绝 schemaVersion 3", reject(rules("3", payAct("p", 0.02, "2026-01-01", "2026-12-31", ""))), true);
+        check("拒绝空活动列表", reject(rules("2", "")), true);
+        check("拒绝负费率", reject(rules("2", payAct("p", -0.1, "2026-01-01", "2026-12-31", ""))), true);
+        check("拒绝未知类型", reject(rules("2", act("p", "UNKNOWN", 0.02, "2026-01-01", "2026-12-31", ""))), true);
+        check("拒绝重复 id", reject(rules("2",
                 payAct("dup", 0.02, "2026-01-01", "2026-12-31", "") + "," +
                         payAct("dup", 0.01, "2026-01-01", "2026-12-31", ""))), true);
-        check("拒绝错误日期格式", reject(rules("1", payAct("p", 0.02, "2026/01/01", "2026-12-31", ""))), true);
-        check("拒绝结束早于开始", reject(rules("1", payAct("p", 0.02, "2026-12-31", "2026-01-01", ""))), true);
-        check("接受合法规则", reject(rules("1", payAct("p", 0.02, "2026-01-01", "2026-12-31", ""))), false);
+        check("拒绝错误日期格式", reject(rules("2", payAct("p", 0.02, "2026/01/01", "2026-12-31", ""))), true);
+        check("拒绝结束早于开始", reject(rules("2", payAct("p", 0.02, "2026-12-31", "2026-01-01", ""))), true);
+        check("接受合法规则", reject(rules("2", payAct("p", 0.02, "2026-01-01", "2026-12-31", ""))), false);
     }
 
     // ---------- 生效期 ----------
 
     private static void activityWindow() {
         // 未来活动：提前下发，但今天不生效
-        RuleSet future = RuleSet.parse(rules("1", payAct("future", 0.10, "2099-01-01", "2099-12-31", "")));
+        RuleSet future = RuleSet.parse(rules("2", payAct("future", 0.10, "2099-01-01", "2099-12-31", "")));
         check("未来活动已下发", future.findById("future") != null, true);
         check("未来活动标记 startsLater", future.findById("future").startsLater("2026-11-10"), true);
         double cbFuture = RuleEngine.cashbackOf(order(100, "2026-11-10", Order.PAY_APPLE, false, false),
@@ -75,14 +75,14 @@ public class RuleEngineTest {
         check("未来活动当期不生效", cbFuture, 0.4);
 
         // 过期活动：不再生效
-        RuleSet expired = RuleSet.parse(rules("1", payAct("old", 0.10, "2020-01-01", "2020-12-31", "")));
+        RuleSet expired = RuleSet.parse(rules("2", payAct("old", 0.10, "2020-01-01", "2020-12-31", "")));
         check("过期活动标记 expired", expired.findById("old").expiredOn("2026-11-10"), true);
         double cbOld = RuleEngine.cashbackOf(order(100, "2026-11-10", Order.PAY_APPLE, false, false),
                 expired, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
         check("过期活动不生效", cbOld, 0.4);
 
         // 区间内首尾都含
-        RuleSet edge = RuleSet.parse(rules("1", payAct("edge", 0.02, "2026-11-01", "2026-11-30", "")));
+        RuleSet edge = RuleSet.parse(rules("2", payAct("edge", 0.02, "2026-11-01", "2026-11-30", "")));
         check("区间首日生效", RuleEngine.cashbackOf(order(100, "2026-11-01", Order.PAY_APPLE, false, false),
                 edge, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE), 2.4);
         check("区间末日生效", RuleEngine.cashbackOf(order(100, "2026-11-30", Order.PAY_APPLE, false, false),
@@ -94,7 +94,7 @@ public class RuleEngineTest {
     // ---------- 自定义费率 ----------
 
     private static void customRate() {
-        RuleSet rs = RuleSet.parse(rules("1", payAct("p", 0.05, "2026-01-01", "2026-12-31", "")));
+        RuleSet rs = RuleSet.parse(rules("2", payAct("p", 0.05, "2026-01-01", "2026-12-31", "")));
         check("自定义 5% 支付加成", RuleEngine.cashbackOf(
                 order(100, "2026-11-01", Order.PAY_APPLE, false, false),
                 rs, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE), 5.4);
@@ -104,7 +104,7 @@ public class RuleEngineTest {
                 rs, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE), 5.4);
 
         // 限定支付方式后，名单外只享基础
-        RuleSet only = RuleSet.parse(rules("1",
+        RuleSet only = RuleSet.parse(rules("2",
                 payAct("p", 0.05, "2026-01-01", "2026-12-31", "\"payMethods\":[\"applepay\"]")));
         check("限定名单外只享基础", RuleEngine.cashbackOf(
                 order(100, "2026-11-01", Order.PAY_NONE, false, false),
@@ -119,7 +119,7 @@ public class RuleEngineTest {
                 + "\"startsOn\":\"2026-01-01\",\"endsOn\":\"2026-12-31\","
                 + "\"capScope\":\"YEAR\",\"capAmount\":1000,\"capLimitType\":\"SPEND\","
                 + "\"payMethods\":[\"applepay\"]}";
-        RuleSet rs = RuleSet.parse(rules("1", a));
+        RuleSet rs = RuleSet.parse(rules("2", a));
         List<Order> orders = new ArrayList<>();
         Order o1 = order(800, "2026-01-10", Order.PAY_APPLE, false, false); o1.id = 1;
         Order o2 = order(800, "2026-02-10", Order.PAY_APPLE, false, false); o2.id = 2;
@@ -135,7 +135,7 @@ public class RuleEngineTest {
                 + "\"startsOn\":\"2026-01-01\",\"endsOn\":\"2026-12-31\","
                 + "\"capScope\":\"MONTH\",\"capAmount\":10,\"capLimitType\":\"REBATE\","
                 + "\"minMonthlySpend\":1200,\"diningOnly\":true}";
-        RuleSet dr = RuleSet.parse(rules("1", d));
+        RuleSet dr = RuleSet.parse(rules("2", d));
         double cb = RuleEngine.cashbackOf(order(1000, "2026-11-01", Order.PAY_NONE, false, true),
                 dr, true, false, Double.MAX_VALUE, Double.MAX_VALUE, 10.0);
         check("月度返现额度截断", cb, 4.0 + 10.0);
@@ -149,7 +149,7 @@ public class RuleEngineTest {
                 + "\"capScope\":\"YEAR\",\"capAmount\":100000,\"capLimitType\":\"SPEND\","
                 + "\"excludeMethods\":[\"alipaywechat\"],\"confirmMethods\":[\"alipaywechat\"],"
                 + "\"requiresOptIn\":true}";
-        RuleSet rs = RuleSet.parse(rules("1", w));
+        RuleSet rs = RuleSet.parse(rules("2", w));
         check("未报名不享赏世界", RuleEngine.cashbackOf(
                 order(100, "2026-11-01", Order.PAY_NONE, false, false),
                 rs, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE), 0.4);
@@ -166,7 +166,7 @@ public class RuleEngineTest {
         // 支付方式白名单
         String p = "{\"id\":\"p\",\"name\":\"仅云闪付\",\"type\":\"PAY_BONUS\",\"rate\":0.02,"
                 + "\"startsOn\":\"2026-01-01\",\"endsOn\":\"2026-12-31\",\"payMethods\":[\"unionqr\"]}";
-        RuleSet pr = RuleSet.parse(rules("1", p));
+        RuleSet pr = RuleSet.parse(rules("2", p));
         check("白名单内生效", RuleEngine.cashbackOf(
                 order(100, "2026-11-01", Order.PAY_UNION_QR, false, false),
                 pr, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE), 2.4);
@@ -180,7 +180,7 @@ public class RuleEngineTest {
     private static void multiActivity() {
         String a1 = payAct("p1", 0.02, "2026-01-01", "2026-12-31", "");
         String a2 = payAct("p2", 0.01, "2026-01-01", "2026-12-31", "");
-        RuleSet rs = RuleSet.parse(rules("1", a1 + "," + a2));
+        RuleSet rs = RuleSet.parse(rules("2", a1 + "," + a2));
         double[] comp = RuleEngine.components(order(100, "2026-11-01", Order.PAY_APPLE, false, false),
                 rs, false, false, Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
         check("同类活动合并到同一分项", comp[1], 3.0);
@@ -193,7 +193,7 @@ public class RuleEngineTest {
         Order o = order(100, "2026-11-01", Order.PAY_APPLE, false, false);
         check("注入前走内置规则", Cashback.cashbackOf(o, false, false), 2.4);
 
-        RuleSet custom = RuleSet.parse(rules("1", payAct("p", 0.05, "2026-01-01", "2026-12-31", "")));
+        RuleSet custom = RuleSet.parse(rules("2", payAct("p", 0.05, "2026-01-01", "2026-12-31", "")));
         long genBefore = Cashback.rulesGeneration();
         Cashback.setRules(custom);
         check("注入后走服务端规则", Cashback.cashbackOf(o, false, false), 5.4);

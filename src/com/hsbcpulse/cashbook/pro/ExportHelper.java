@@ -42,8 +42,8 @@ public final class ExportHelper {
         }
         Map<Long, Cashback.OrderResult> out = new LinkedHashMap<>();
         for (Map.Entry<Integer, List<Order>> e : byYear.entrySet()) {
-            boolean sw = Prefs.isShopWorld(ctx, e.getKey());
-            out.putAll(Cashback.computeYear(e.getValue(), sw));
+            RegState regs = Prefs.regState(ctx, Cashback.rules(), e.getKey());
+            out.putAll(Cashback.computeYear(e.getValue(), regs));
         }
         return out;
     }

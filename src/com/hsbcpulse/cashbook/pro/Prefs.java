@@ -59,6 +59,62 @@ public final class Prefs {
         sp(ctx).edit().putBoolean("welcome_enabled", enabled).apply();
     }
 
+    // ---------- 活动登记（2027 起） ----------
+
+    /** 活动登记日期 yyyy-MM-dd（原始登记日；生效日由规则 optInRule 推算）。 */
+    public static String getRegDate(Context ctx, String activityId) {
+        String v = sp(ctx).getString("reg_" + activityId, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setRegDate(Context ctx, String activityId, String date) {
+        sp(ctx).edit().putString("reg_" + activityId, date == null ? "" : date).apply();
+    }
+
+    public static void clearRegDate(Context ctx, String activityId) {
+        sp(ctx).edit().remove("reg_" + activityId).apply();
+    }
+
+    /** 年度额度月进度口径：false = 固定月均+时间进度（B）；true = 剩余月份动态摊（C）。 */
+    public static boolean isAnnualDynamicPace(Context ctx) {
+        return sp(ctx).getBoolean("annual_dynamic_pace", false);
+    }
+
+    public static void setAnnualDynamicPace(Context ctx, boolean v) {
+        sp(ctx).edit().putBoolean("annual_dynamic_pace", v).apply();
+    }
+
+        /** Travel Guru 等级覆盖：AUTO（自动推演）/ GO / GING / GURU。 */
+    public static String getGuruOverride(Context ctx) {
+        String v = sp(ctx).getString("guru_override", RegState.GURU_AUTO);
+        return (v == null || v.isEmpty()) ? RegState.GURU_AUTO : v;
+    }
+
+    public static void setGuruOverride(Context ctx, String v) {
+        sp(ctx).edit().putString("guru_override", v == null ? RegState.GURU_AUTO : v).apply();
+    }
+
+    /** 按当前规则集与年份构建报名状态（登记日期 + 旧版赏世界开关 + Guru 覆盖）。 */
+    public static RegState regState(Context ctx, RuleSet rs, int year) {
+        RegState st = new RegState();
+        st.legacyOptIn = isShopWorld(ctx, year);
+        if (rs != null) {
+            for (RewardActivity a : rs.activities) {
+                if (!a.requiresOptIn) continue;
+                if (RewardActivity.OPTIN_LEGACY.equals(a.optInRule)) continue;
+                String d = getRegDate(ctx, a.id);
+                if (!d.isEmpty()) st.regDates.put(a.id, d);
+            }
+            GuruProgram gp = rs.guru();
+            if (gp != null) {
+                String d = getRegDate(ctx, gp.id);
+                if (!d.isEmpty()) st.regDates.put(gp.id, d);
+            }
+        }
+        st.guruOverride = getGuruOverride(ctx);
+        return st;
+    }
+
     /** 自定义快捷按钮（JSON 数组字符串）。 */
     public static String getQuickButtons(Context ctx) {
         return sp(ctx).getString("quick_buttons", "[]");

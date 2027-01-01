@@ -1,5 +1,7 @@
 package com.hsbcpulse.cashbook.pro;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -9,11 +11,13 @@ import java.util.Map;
 /**
  * 规则驱动版返现计算引擎（纯 JVM，无 Android 依赖）。
  *
- * 与旧实现的区别：费率、额度、有效期、资格条件全部来自 {@link RuleSet}，
- * 新增活动只需服务端加一条记录，客户端不用改代码。
+ * 2027 规则（schemaVersion 2）新增：
+ * - 按地区 / 渠道 / 支付方式资格过滤；
+ * - 月度门槛按「全部 / 本活动合资格 / 指定地区」累计，并支持「达标后的订单才享（AFTER）」；
+ * - 活动报名登记生效日（登记当日 / 登记后 3 个工作日）；
+ * - Travel Guru 会员计划（第 5 分项 COMP_GURU），按会籍年度与等级推演。
  *
- * 分项固定四格：基础 / 支付加成 / 赏世界 / 餐饮，由活动 type 决定归格，
- * 因此图表与明细页的展示结构保持不变。
+ * 分项五格：基础 / 支付加成 / 赏世界 / 餐饮 / Travel Guru。
  */
 public final class RuleEngine {
 
@@ -21,61 +25,96 @@ public final class RuleEngine {
     public static final int COMP_PAY = 1;
     public static final int COMP_WORLD = 2;
     public static final int COMP_DINING = 3;
+    public static final int COMP_GURU = 4;
+    public static final int COMP_COUNT = 5;
 
     private RuleEngine() {}
 
     // ---------- 批量年度计算 ----------
 
-    /**
-     * 按日期升序处理某一年的订单，累计消耗各活动的额度。
-     *
-     * @param shopWorldOptIn 用户是否已报名需要报名的活动（赏世界年度开关）
-     */
+    /** 兼容旧调用：布尔开关视为 LEGACY 报名（2026 赏世界）。 */
     public static Map<Long, Cashback.OrderResult> computeYear(List<Order> orders, RuleSet rs,
                                                               boolean shopWorldOptIn) {
+        return computeYear(orders, rs, RegState.legacy(shopWorldOptIn));
+    }
+
+    /**
+     * 按日期升序处理某一年的订单，累计消耗各活动额度，并叠加 Travel Guru。
+     */
+    public static Map<Long, Cashback.OrderResult> computeYear(List<Order> orders, RuleSet rs,
+                                                              RegState regs) {
+        if (regs == null) regs = new RegState();
         List<Order> sorted = sortByDate(orders);
-        Map<String, Double> monthly = monthlySpend(sorted);
+        Map<String, Double> thresholdTotals = precomputeThresholds(sorted, rs);
+        Map<String, Double> afterCum = new HashMap<>();
         Map<String, Double> usage = new HashMap<>();
-        Map<Long, Cashback.OrderResult> out = new HashMap<>();
+        Map<Long, double[]> comps = new HashMap<>();
 
         for (Order o : sorted) {
             double net = o.netAmount();
-            double[] comp = new double[4];
+            double[] comp = new double[COMP_COUNT];
             comp[COMP_BASE] = net * rs.baseRate;
 
-            double monthTotal = get(monthly, monthOf(o.date));
+            String month = monthOf(o.date);
             for (RewardActivity a : rs.activities) {
-                if (!applies(a, o, shopWorldOptIn, monthTotal)) continue;
-                comp[slotOf(a.type)] += apply(o, a, net, usage, monthOf(o.date));
+                if (!a.enabled || !a.appliesOn(o.date)) continue;
+                if (!a.qualifies(o)) continue;
+                if (!optInOk(a, o, regs)) continue;
+                if (a.minMonthlySpend > 0) {
+                    if (RewardActivity.TIMING_AFTER.equals(a.thresholdTiming)) {
+                        String ck = a.id + "|" + month;
+                        double before = get(afterCum, ck);
+                        afterCum.put(ck, before + net);
+                        // 达标「之后」的订单才享：把累计推过门槛的那一笔本身不享
+                        if (before < a.minMonthlySpend) continue;
+                    } else {
+                        double tot = get(thresholdTotals, a.id + "|" + month);
+                        if (tot < a.minMonthlySpend) continue;
+                    }
+                }
+                comp[slotOf(a.type)] += apply(o, a, net, usage, month);
             }
+            comps.put(o.id, comp);
+        }
 
+        // Travel Guru 会员计划（仅登记后生效）
+        applyGuru(sorted, rs, regs, comps);
+
+        Map<Long, Cashback.OrderResult> out = new HashMap<>();
+        for (Order o : sorted) {
+            double[] comp = comps.get(o.id);
+            if (comp == null) continue;
             Cashback.OrderResult r = new Cashback.OrderResult();
             r.components = new double[]{
-                    round2(comp[0]), round2(comp[1]), round2(comp[2]), round2(comp[3])
+                    round2(comp[0]), round2(comp[1]), round2(comp[2]), round2(comp[3]), round2(comp[4])
             };
-            r.cashback = round2(r.components[0] + r.components[1] + r.components[2] + r.components[3]);
+            double total = 0;
+            for (double v : r.components) total += v;
+            r.cashback = round2(total);
             out.put(o.id, r);
         }
         return out;
     }
 
-    // ---------- 单笔计算（编辑页预览） ----------
+    // ---------- 单笔计算（旧 API / 兼容旧测试） ----------
 
     public static double cashbackOf(Order o, RuleSet rs, boolean thresholdMet, boolean shopWorldOptIn,
                                     double payRemaining, double worldRemaining, double diningRemaining) {
         double[] c = components(o, rs, thresholdMet, shopWorldOptIn,
                 payRemaining, worldRemaining, diningRemaining);
-        return round2(c[0] + c[1] + c[2] + c[3]);
+        double sum = 0;
+        for (double v : c) sum += v;
+        return round2(sum);
     }
 
     /**
-     * 四项构成。remaining 按分项给出（支付 / 赏世界 / 餐饮），
-     * 同一分项若有多个活动则按顺序消耗同一份额度。
+     * 五格构成（单笔、布尔报名/门槛，兼容旧调用）。Guru 分项需走 computeYear，这里不含。
      */
     public static double[] components(Order o, RuleSet rs, boolean thresholdMet, boolean shopWorldOptIn,
                                       double payRemaining, double worldRemaining, double diningRemaining) {
+        RegState regs = RegState.legacy(shopWorldOptIn);
         double net = o.netAmount();
-        double[] comp = new double[4];
+        double[] comp = new double[COMP_COUNT];
         comp[COMP_BASE] = round2(net * rs.baseRate);
 
         double payLeft = Math.max(0, payRemaining);
@@ -84,10 +123,9 @@ public final class RuleEngine {
 
         for (RewardActivity a : rs.activities) {
             if (!a.enabled || !a.appliesOn(o.date)) continue;
-            if (a.requiresOptIn && !shopWorldOptIn) continue;
-            if (a.diningOnly && !o.dining) continue;
+            if (!a.qualifies(o)) continue;
+            if (!optInOk(a, o, regs)) continue;
             if (a.minMonthlySpend > 0 && !thresholdMet) continue;
-            if (!a.methodEligible(o)) continue;
 
             int slot = slotOf(a.type);
             double rebate;
@@ -113,18 +151,20 @@ public final class RuleEngine {
         return comp;
     }
 
-    // ---------- 编辑前的额度消耗 ----------
+    // ---------- 编辑前的额度消耗（兼容旧 API） ----------
 
     /**
      * 指定日期（含当日）之前的额度消耗。
      *
-     * @return [支付加成已用签账, 赏世界已用签账, 当月餐饮已用返现]
+     * @return [支付类已用, 赏世界已用, 当月餐饮已用返现]
      */
     public static double[] capUsageBefore(List<Order> sortedYearOrders, RuleSet rs, String date,
                                           long excludeId, boolean shopWorldOptIn,
                                           boolean monthThresholdMet) {
+        RegState regs = RegState.legacy(shopWorldOptIn);
         List<Order> sorted = sortByDate(sortedYearOrders);
-        Map<String, Double> monthly = monthlySpend(sorted);
+        Map<String, Double> thresholdTotals = precomputeThresholds(sorted, rs);
+        Map<String, Double> afterCum = new HashMap<>();
         Map<String, Double> usage = new HashMap<>();
         String targetMonth = monthOf(date);
 
@@ -132,10 +172,23 @@ public final class RuleEngine {
             if (o.id == excludeId) continue;
             if (o.date != null && date != null && o.date.compareTo(date) > 0) break;
             double net = o.netAmount();
-            double monthTotal = get(monthly, monthOf(o.date));
+            String month = monthOf(o.date);
             for (RewardActivity a : rs.activities) {
-                if (!applies(a, o, shopWorldOptIn, monthTotal)) continue;
-                apply(o, a, net, usage, monthOf(o.date));
+                if (!a.enabled || !a.appliesOn(o.date)) continue;
+                if (!a.qualifies(o)) continue;
+                if (!optInOk(a, o, regs)) continue;
+                if (a.minMonthlySpend > 0) {
+                    if (RewardActivity.TIMING_AFTER.equals(a.thresholdTiming)) {
+                        String ck = a.id + "|" + month;
+                        double before = get(afterCum, ck);
+                        afterCum.put(ck, before + net);
+                        if (before < a.minMonthlySpend) continue;
+                    } else {
+                        double tot = get(thresholdTotals, a.id + "|" + month);
+                        if (tot < a.minMonthlySpend) continue;
+                    }
+                }
+                apply(o, a, net, usage, month);
             }
         }
 
@@ -152,14 +205,103 @@ public final class RuleEngine {
         return new double[]{pay, world, dining};
     }
 
+    // ---------- Travel Guru ----------
+
+    /** 计算指定年份订单的 Travel Guru 结果；未配置或未登记返回 registered=false 的结果。 */
+    public static GuruEngine.Result evaluateGuru(List<Order> yearOrders, RuleSet rs, RegState regs) {
+        GuruProgram gp = rs.guru();
+        if (gp == null) return null;
+        if (regs == null) return new GuruEngine.Result();
+        String gid = regs.regDate(gp.id);
+        return GuruEngine.evaluate(sortByDate(yearOrders), gp, gid, regs.guruOverride);
+    }
+
+    private static void applyGuru(List<Order> sorted, RuleSet rs, RegState regs,
+                                  Map<Long, double[]> comps) {
+        GuruProgram gp = rs.guru();
+        if (gp == null) return;
+        String gid = regs.regDate(gp.id);
+        if (gid.isEmpty()) return;
+        GuruEngine.Result gr = GuruEngine.evaluate(sorted, gp, gid, regs.guruOverride);
+        if (gr == null || !gr.registered) return;
+        for (Order o : sorted) {
+            Double add = gr.rebateByOrder.get(o.id);
+            if (add == null || add == 0) continue;
+            double[] comp = comps.get(o.id);
+            if (comp != null) comp[COMP_GURU] += add;
+        }
+    }
+
     // ---------- 内部 ----------
 
-    private static boolean applies(RewardActivity a, Order o, boolean shopWorldOptIn, double monthTotal) {
-        if (!a.enabled || !a.appliesOn(o.date)) return false;
-        if (a.requiresOptIn && !shopWorldOptIn) return false;
-        if (a.diningOnly && !o.dining) return false;
-        if (a.minMonthlySpend > 0 && monthTotal < a.minMonthlySpend) return false;
-        return a.methodEligible(o);
+    /**
+     * 订单是否满足活动的地区 / 渠道 / 餐饮 / 支付方式资格。
+     */
+    static boolean qualifies(RewardActivity a, Order o) {
+        return a.qualifies(o);
+    }
+
+    /** 报名登记是否生效（按活动 optInRule 计算生效日）。 */
+    static boolean optInOk(RewardActivity a, Order o, RegState regs) {
+        if (!a.requiresOptIn) return true;
+        if (regs == null) return false;
+        if (RewardActivity.OPTIN_LEGACY.equals(a.optInRule)) return regs.legacyOptIn;
+        String reg = regs.regDate(a.id);
+        if (reg.isEmpty()) return false;
+        String eff = effectiveDate(reg, a.optInRule);
+        if (eff.isEmpty()) return false;
+        if (o.date == null || o.date.length() < 10) return true;
+        return o.date.compareTo(eff) >= 0;
+    }
+
+    /** 按报名规则计算生效日期：REGISTER_DAY=登记当日；PLUS_3_WORKDAYS=登记后第 3 个工作日。 */
+    public static String effectiveDate(String regDate, String rule) {
+        if (regDate == null || regDate.length() < 10) return "";
+        if (RewardActivity.OPTIN_PLUS_3_WORKDAYS.equals(rule)) return addWorkdays(regDate, 3);
+        return regDate;
+    }
+
+    /** 加 N 个工作日（跳过周六日；不处理公众假期，宁早勿晚）。 */
+    public static String addWorkdays(String date, int days) {
+        if (date == null || date.length() < 10) return "";
+        try {
+            LocalDate d = LocalDate.parse(date);
+            int added = 0;
+            while (added < days) {
+                d = d.plusDays(1);
+                DayOfWeek w = d.getDayOfWeek();
+                if (w != DayOfWeek.SATURDAY && w != DayOfWeek.SUNDAY) added++;
+            }
+            return d.toString();
+        } catch (Exception e) {
+            return date;
+        }
+    }
+
+    /** 预计算 MONTH_TOTAL 类活动的月度门槛累计值（按 thresholdBasis）。 */
+    private static Map<String, Double> precomputeThresholds(List<Order> sorted, RuleSet rs) {
+        Map<String, Double> map = new HashMap<>();
+        for (Order o : sorted) {
+            String month = monthOf(o.date);
+            for (RewardActivity a : rs.activities) {
+                if (!a.enabled || !a.appliesOn(o.date)) continue;
+                if (a.minMonthlySpend <= 0) continue;
+                if (RewardActivity.TIMING_AFTER.equals(a.thresholdTiming)) continue;
+                if (thresholdCounts(a, o)) {
+                    String k = a.id + "|" + month;
+                    map.put(k, get(map, k) + o.netAmount());
+                }
+            }
+        }
+        return map;
+    }
+
+    private static boolean thresholdCounts(RewardActivity a, Order o) {
+        if (RewardActivity.BASIS_ELIGIBLE.equals(a.thresholdBasis)) return a.qualifies(o);
+        if (RewardActivity.BASIS_REGION.equals(a.thresholdBasis)) {
+            return o.region != null && a.thresholdRegions != null && a.thresholdRegions.contains(o.region);
+        }
+        return true;
     }
 
     /** 计算单笔活动返现并累计额度占用。 */
@@ -192,15 +334,6 @@ public final class RuleEngine {
             return Long.compare(a.createdAt, b.createdAt);
         });
         return sorted;
-    }
-
-    private static Map<String, Double> monthlySpend(List<Order> orders) {
-        Map<String, Double> map = new HashMap<>();
-        for (Order o : orders) {
-            String k = monthOf(o.date);
-            map.put(k, get(map, k) + o.netAmount());
-        }
-        return map;
     }
 
     static String monthOf(String date) {

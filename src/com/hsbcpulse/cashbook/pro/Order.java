@@ -18,6 +18,18 @@ public class Order {
     private static final String LEGACY_ONLINE = "online";
     private static final String LEGACY_PHYSICAL = "physical";
 
+    // 交易地区（2027 规则起用于区分内地/澳门/海外/香港）
+    public static final String REGION_NONE = "";
+    public static final String REGION_CN = "CN";
+    public static final String REGION_MO = "MO";
+    public static final String REGION_HK = "HK";
+    public static final String REGION_OS = "OS";
+
+    // 交易渠道
+    public static final String CHANNEL_NONE = "";
+    public static final String CHANNEL_OFFLINE = "offline";
+    public static final String CHANNEL_ONLINE = "online";
+
     public long id = -1;
     /** 所属卡片 id（多卡支持）。1 为默认卡。 */
     public long cardId = 1;
@@ -28,6 +40,12 @@ public class Order {
     public String currency = "CNY"; // HKD / CNY，默认 CNY
     public String note = "";
     public String payMethod = PAY_NONE;
+    /** 交易地区：CN 中国内地 / MO 澳门 / HK 香港 / OS 海外；空 = 未指定（旧数据）。 */
+    public String region = REGION_NONE;
+    /** 交易渠道：offline 到店 / online 线上；空按到店处理。 */
+    public String channel = CHANNEL_NONE;
+    /** 是否为旅行预订（机票 / 邮轮 / 酒店），Travel Guru 升级次数用。 */
+    public boolean travelBooking = false;
     /**
      * 自行确认标记（语义随支付方式不同）：
      * - 跳转云闪付：确认后可享支付加成 +2%
@@ -120,5 +138,24 @@ public class Order {
 
     public String formatAmount() {
         return currencySymbol() + String.format(java.util.Locale.US, "%.2f", amount);
+    }
+
+    // ---------- 地区 / 渠道 文案 ----------
+
+    public static String regionLabel(String r) {
+        if (REGION_CN.equals(r)) return "中国内地";
+        if (REGION_MO.equals(r)) return "澳门";
+        if (REGION_HK.equals(r)) return "香港";
+        if (REGION_OS.equals(r)) return "海外";
+        return "未指定";
+    }
+
+    public boolean isOnline() {
+        return CHANNEL_ONLINE.equals(channel);
+    }
+
+    /** 根据币种给出默认地区：CNY → 内地，HKD → 香港。 */
+    public static String defaultRegionFor(String currency) {
+        return "HKD".equals(currency) ? REGION_HK : REGION_CN;
     }
 }

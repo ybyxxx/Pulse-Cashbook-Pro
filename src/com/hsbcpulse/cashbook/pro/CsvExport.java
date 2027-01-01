@@ -18,14 +18,14 @@ import java.util.TimeZone;
 public final class CsvExport {
 
     public static final String APP_NAME = "Pulse 账本 Pro";
-    public static final String APP_VERSION = "2.2.2";
+    public static final String APP_VERSION = "2.3.2";
     /** Excel 识别 UTF-8 中文所需的 BOM。 */
     public static final String BOM = "\uFEFF";
 
     /** CSV 表头，顺序与 {@link #csvRow} 严格一致。 */
     public static final String[] HEADER = {
             "日期", "币种", "金额", "退款", "净额", "支付方式", "自行确认", "餐饮",
-            "备注", "基础返现", "支付加成", "赏世界", "餐饮加成", "返现合计"
+            "备注", "地区", "渠道", "旅行预订", "基础返现", "支付加成", "赏世界", "餐饮加成", "Travel Guru", "返现合计"
     };
 
     private CsvExport() {}
@@ -45,7 +45,7 @@ public final class CsvExport {
 
     /** 单行 CSV（不含换行）。 */
     static String csvRow(Order o, Cashback.OrderResult r) {
-        double[] c = r == null ? new double[4] : r.components;
+        double[] c = r == null ? new double[5] : r.components;
         double total = r == null ? 0 : r.cashback;
         return String.join(",",
                 cell(o.date),
@@ -57,7 +57,10 @@ public final class CsvExport {
                 cell(o.payConfirmed ? "是" : "否"),
                 cell(o.dining ? "是" : "否"),
                 cell(o.note),
-                num(c[0]), num(c[1]), num(c[2]), num(c[3]),
+                cell(Order.regionLabel(o.region)),
+                cell(o.isOnline() ? "线上" : "到店"),
+                cell(o.travelBooking ? "是" : "否"),
+                num(c[0]), num(c[1]), num(c[2]), num(c[3]), num(c.length > 4 ? c[4] : 0),
                 num(total));
     }
 
@@ -100,7 +103,7 @@ public final class CsvExport {
         for (int i = 0; i < sorted.size(); i++) {
             Order o = sorted.get(i);
             Cashback.OrderResult r = results == null ? null : results.get(o.id);
-            double[] c = r == null ? new double[4] : r.components;
+            double[] c = r == null ? new double[5] : r.components;
             double total = r == null ? 0 : r.cashback;
             netSum += o.netAmount();
             cbSum += total;
@@ -118,6 +121,9 @@ public final class CsvExport {
             sb.append("      \"payConfirmed\": ").append(o.payConfirmed).append(",\n");
             sb.append("      \"dining\": ").append(o.dining).append(",\n");
             sb.append("      \"note\": ").append(json(o.note)).append(",\n");
+            sb.append("      \"region\": ").append(json(o.region == null ? "" : o.region)).append(",\n");
+            sb.append("      \"channel\": ").append(json(o.channel == null ? "" : o.channel)).append(",\n");
+            sb.append("      \"travelBooking\": ").append(o.travelBooking).append(",\n");
             sb.append("      \"createdAt\": ").append(o.createdAt).append(",\n");
             sb.append("      \"cashback\": ").append(num(total)).append(",\n");
             sb.append("      \"components\": {")
@@ -125,6 +131,7 @@ public final class CsvExport {
                     .append(", \"pay\": ").append(num(c[1]))
                     .append(", \"world\": ").append(num(c[2]))
                     .append(", \"dining\": ").append(num(c[3]))
+                    .append(", \"guru\": ").append(num(c.length > 4 ? c[4] : 0))
                     .append("}\n");
             sb.append("    }");
         }

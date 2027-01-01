@@ -87,6 +87,9 @@ public final class ImportParser {
             String currency = MiniJson.str(om, "currency", "CNY");
             order.currency = "HKD".equals(currency) ? "HKD" : "CNY";
             order.note = MiniJson.str(om, "note", "");
+            order.region = MiniJson.str(om, "region", "");
+            order.channel = MiniJson.str(om, "channel", "");
+            order.travelBooking = MiniJson.bool(om, "travelBooking", false);
             order.payMethod = Order.normalizePayMethod(MiniJson.str(om, "payMethod", Order.PAY_NONE));
             order.payConfirmed = MiniJson.bool(om, "payConfirmed", false);
             order.dining = MiniJson.bool(om, "dining", false);

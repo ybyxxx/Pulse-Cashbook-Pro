@@ -25,10 +25,12 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     private CashbookDb db;
-    private TextView tvMonth, tvSpend, tvCashback, tvThreshold, tvEmpty, tvShopWorldLabel, tvCard;
+    private TextView tvMonth, tvSpend, tvCashback, tvThreshold, tvEmpty, tvShopWorldLabel, tvCard, tvMaxReward, tvGuru;
     private ProgressBar progress;
     private ListView listView;
-    private Switch switchShopWorld;
+    private RewardMax.Report maxRewardCache;
+    private int maxRewardYear = -1;
+    private long maxRewardGen = -1;
     private OrderAdapter adapter;
     private SwipeRevealTouchListener swipeReveal;
 
@@ -72,7 +74,20 @@ public class MainActivity extends Activity {
         progress = findViewById(R.id.progress_threshold);
         listView = findViewById(R.id.list_orders);
         tvShopWorldLabel = findViewById(R.id.tv_shopworld_label);
-        switchShopWorld = findViewById(R.id.switch_shopworld);
+        tvMaxReward = findViewById(R.id.tv_max_reward);
+        tvGuru = findViewById(R.id.tv_guru);
+        findViewById(R.id.row_rewards).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, RewardsActivity.class));
+            }
+        });
+        findViewById(R.id.row_max).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, MaxRewardActivity.class));
+            }
+        });
         layoutUndoBar = findViewById(R.id.layout_undo_bar);
         tvUndoMsg = findViewById(R.id.tv_undo_msg);
         tvUndoAction = findViewById(R.id.tv_undo_action);
@@ -116,17 +131,6 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 showMonthPicker();
-            }
-        });
-
-        switchShopWorld.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                Prefs.setShopWorld(MainActivity.this, year, isChecked);
-                Toast.makeText(MainActivity.this,
-                        isChecked ? "赏世界 " + year + " 年度已报名" : "已取消赏世界 " + year + " 年度报名",
-                        Toast.LENGTH_SHORT).show();
-                reload();
             }
         });
 
@@ -321,20 +325,29 @@ public class MainActivity extends Activity {
         tvCard.setText((curCard == null ? "未命名卡片" : curCard.displayName()) + " ▾");
 
         boolean sw = Prefs.isShopWorld(this, year);
-        // 先移除监听再设状态，避免误触发保存
-        switchShopWorld.setOnCheckedChangeListener(null);
-        switchShopWorld.setChecked(sw);
-        switchShopWorld.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                Prefs.setShopWorld(MainActivity.this, year, isChecked);
-                Toast.makeText(MainActivity.this,
-                        isChecked ? "赏世界 " + year + " 年度已报名" : "已取消赏世界 " + year + " 年度报名",
-                        Toast.LENGTH_SHORT).show();
-                reload();
-            }
-        });
-        tvShopWorldLabel.setText("赏世界活动 · " + year + " 年度报名");
+        RuleSet rsNow = Cashback.rules();
+        int regTotal = 0, regDone = 0;
+        for (RewardActivity a : rsNow.activities) {
+            if (!a.requiresOptIn) continue;
+            if (!overlapsYear(a, year)) continue;
+            regTotal++;
+            boolean ok = RewardActivity.OPTIN_LEGACY.equals(a.optInRule)
+                    ? sw : !Prefs.getRegDate(this, a.id).isEmpty();
+            if (ok) regDone++;
+        }
+        GuruProgram gpNow = rsNow.guru();
+        if (gpNow != null && year >= yearOfDate(gpNow.regStartsOn)) {
+            regTotal++;
+            if (!Prefs.getRegDate(this, gpNow.id).isEmpty()) regDone++;
+        }
+        tvShopWorldLabel.setText("活动与登记 · 已登记 " + regDone + "/" + regTotal);
+
+        if (maxRewardYear != year || maxRewardGen != Cashback.rulesGeneration()) {
+            maxRewardCache = RewardMax.compute(rsNow, year);
+            maxRewardYear = year;
+            maxRewardGen = Cashback.rulesGeneration();
+        }
+        tvMaxReward.setText("最高优惠上限 · 额外可达 $" + Cashback.format(maxRewardCache.totalExtraMax) + " ›");
 
         List<Order> orders = db.getOrdersByMonth(monthKey, cardId);
 
@@ -378,6 +391,41 @@ public class MainActivity extends Activity {
         tvEmpty.setVisibility(orders.isEmpty() ? View.VISIBLE : View.GONE);
 
         updateWelcome();
+        updateGuru();
+    }
+
+    private int yearOfDate(String date) {
+        try { return Integer.parseInt(date.substring(0, 4)); } catch (Exception e) { return 0; }
+    }
+
+    private boolean overlapsYear(RewardActivity a, int yr) {
+        String ys = yr + "-01-01", ye = yr + "-12-31";
+        String st = a.startsOn == null || a.startsOn.isEmpty() ? "0000-01-01" : a.startsOn;
+        String en = a.endsOn == null || a.endsOn.isEmpty() ? "9999-12-31" : a.endsOn;
+        return en.compareTo(ys) >= 0 && st.compareTo(ye) <= 0;
+    }
+
+    /** Travel Guru 进度条（按当前卡、当前年）。 */
+    private void updateGuru() {
+        if (tvGuru == null) tvGuru = findViewById(R.id.tv_guru);
+        RuleSet rs = Cashback.rules();
+        GuruProgram gp = rs.guru();
+        if (gp == null || year < yearOfDate(gp.regStartsOn)) {
+            tvGuru.setVisibility(View.GONE);
+            return;
+        }
+        tvGuru.setVisibility(View.VISIBLE);
+        String reg = Prefs.getRegDate(this, gp.id);
+        if (reg.isEmpty()) {
+            tvGuru.setText("Travel Guru · 未登记（登记期 " + gp.regStartsOn + " ~ " + gp.regEndsOn
+                    + "）· 前往「活动与登记」登记");
+            return;
+        }
+        RegState regs = Prefs.regState(this, rs, year);
+        regs.legacyOptIn = Prefs.isShopWorld(this, year);
+        List<Order> yearOrders = db.getOrdersByYearLight(year, cardId);
+        GuruEngine.Result gr = RuleEngine.evaluateGuru(yearOrders, rs, regs);
+        tvGuru.setText("Travel Guru · " + GuruEngine.summary(gp, gr));
     }
 
     /** 把订单按日归类：日期头（当日合计/返现）+ 订单行。cbMap 为预计算返现。 */

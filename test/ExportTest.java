@@ -27,7 +27,7 @@ public class ExportTest {
         String csv = CsvExport.toCsv(orders, res);
 
         check("BOM 开头", csv.startsWith("\uFEFF"));
-        check("表头完整", csv.contains("日期,币种,金额,退款,净额,支付方式,自行确认,餐饮,备注,基础返现,支付加成,赏世界,餐饮加成,返现合计"));
+        check("表头完整", csv.contains("日期,币种,金额,退款,净额,支付方式,自行确认,餐饮,备注,地区,渠道,旅行预订,基础返现,支付加成,赏世界,餐饮加成,Travel Guru,返现合计"));
         check("行数 = 表头 + 3", csv.split("\r\n").length == 4);
 
         String[] lines = csv.split("\r\n");
@@ -52,11 +52,14 @@ public class ExportTest {
         // 数值格式：两位小数、无千分位
         check("金额两位小数", rowNov1.contains(",100.00,"));
         check("无千分位分隔符", !csv.contains("1,500.50"));
+        check("CSV 含地区列", rowNov1.contains(",中国内地,"));
+        check("CSV 含渠道列", rowNov1.contains(",到店,"));
+        check("CSV 含 Guru 列", csv.contains("Travel Guru"));
 
         // 分项合计 = 合计列
         for (Order o : orders) {
             Cashback.OrderResult r = res.get(o.id);
-            double sum = Cashback.round2(r.components[0] + r.components[1] + r.components[2] + r.components[3]);
+            double sum = Cashback.round2(r.components[0] + r.components[1] + r.components[2] + r.components[3] + r.components[4]);
             check("分项合计一致 id=" + o.id, Math.abs(sum - r.cashback) < 0.005);
         }
 
@@ -98,6 +101,8 @@ public class ExportTest {
         o.note = note;
         o.payMethod = pay;
         o.dining = dining;
+        o.region = Order.REGION_CN;
+        o.channel = Order.CHANNEL_OFFLINE;
         o.createdAt = 1000L + id;
         return o;
     }

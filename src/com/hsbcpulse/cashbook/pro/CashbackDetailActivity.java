@@ -21,6 +21,7 @@ public class CashbackDetailActivity extends Activity {
     private static final int COLOR_PAY = 0xFF0891B2;
     private static final int COLOR_WORLD = 0xFFF59E0B;
     private static final int COLOR_DINING = 0xFF7C3AED;
+    private static final int COLOR_GURU = 0xFF16A34A;
 
     private CashbookDb db;
     private int year;
@@ -82,7 +83,7 @@ public class CashbackDetailActivity extends Activity {
 
         // 汇总（净额口径，与主页一致）
         double refund = 0, net = 0, totalCb = 0;
-        double[] compSum = new double[4]; // base / pay / world / dining
+        double[] compSum = new double[5]; // base / pay / world / dining / guru
         double[] dayCb = new double[31];
         for (Order o : orders) {
             refund += o.refundAmount;
@@ -93,7 +94,7 @@ public class CashbackDetailActivity extends Activity {
             Cashback.OrderResult r = yearResults.get(o.id);
             if (r == null) continue;
             totalCb += r.cashback;
-            for (int i = 0; i < 4; i++) compSum[i] += r.components[i];
+            for (int i = 0; i < 5 && i < r.components.length; i++) compSum[i] += r.components[i];
             try {
                 int day = Integer.parseInt(o.date.substring(8, 10));
                 if (day >= 1 && day <= 31) dayCb[day - 1] += r.cashback;
@@ -102,7 +103,7 @@ public class CashbackDetailActivity extends Activity {
         refund = Cashback.round2(refund);
         net = Cashback.round2(net);
         totalCb = Cashback.round2(totalCb);
-        for (int i = 0; i < 4; i++) compSum[i] = Cashback.round2(compSum[i]);
+        for (int i = 0; i < 5; i++) compSum[i] = Cashback.round2(compSum[i]);
 
         tvTotal.setText("¥" + Cashback.format(totalCb));
         StringBuilder sub = new StringBuilder();
@@ -112,8 +113,8 @@ public class CashbackDetailActivity extends Activity {
         tvSub.setText(sub.toString());
 
         // 构成环形图（红/青/琥珀/紫 高对比四色，弧上标注百分比，代码动态创建）
-        int[] colors = {COLOR_BASE, COLOR_PAY, COLOR_WORLD, COLOR_DINING};
-        double compTotal = compSum[0] + compSum[1] + compSum[2] + compSum[3];
+        int[] colors = {COLOR_BASE, COLOR_PAY, COLOR_WORLD, COLOR_DINING, COLOR_GURU};
+        double compTotal = compSum[0] + compSum[1] + compSum[2] + compSum[3] + compSum[4];
         layoutCompose.removeAllViews();
         DonutView donut = new DonutView(this);
         donut.setData(compSum, colors, "¥" + Cashback.format(totalCb), "预计返现");
@@ -122,13 +123,15 @@ public class CashbackDetailActivity extends Activity {
 
         // 分项图例行
         layoutRows.removeAllViews();
+        RuleSet rsLabels = Cashback.rules();
         String[] names = {
                 getString(R.string.cb_detail_base),
-                getString(R.string.cb_detail_pay),
-                getString(R.string.cb_detail_world),
-                getString(R.string.cb_detail_dining),
+                slotLabel(rsLabels, year, RewardActivity.TYPE_PAY_BONUS, getString(R.string.cb_detail_pay)),
+                slotLabel(rsLabels, year, RewardActivity.TYPE_SHOP_WORLD, getString(R.string.cb_detail_world)),
+                slotLabel(rsLabels, year, RewardActivity.TYPE_DINING, getString(R.string.cb_detail_dining)),
+                getString(R.string.cb_detail_guru),
         };
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             layoutRows.addView(buildComposeRow(names[i], compSum[i], compTotal, colors[i]));
         }
 
@@ -146,9 +149,34 @@ public class CashbackDetailActivity extends Activity {
         } else {
             tvThreshold.setText("本月累计 " + Cashback.format(net) + " / " + Cashback.n0(Cashback.threshold()) + " · 还差 " + Cashback.format(Cashback.threshold() - net));
         }
-        tvShopWorld.setText(sw
-                ? "赏世界 2%：" + year + " 年度已报名，本月生效"
-                : "赏世界 2%：" + year + " 年度未报名（主页可开关）");
+        RuleSet rs = Cashback.rules();
+        StringBuilder regSb = new StringBuilder("活动登记：");
+        boolean any = false;
+        for (RewardActivity a : rs.activities) {
+            if (!a.requiresOptIn) continue;
+            if (!overlapsYear(a, year)) continue;
+            boolean ok = RewardActivity.OPTIN_LEGACY.equals(a.optInRule)
+                    ? sw : !Prefs.getRegDate(this, a.id).isEmpty();
+            if (any) regSb.append("  ");
+            regSb.append(a.name).append(ok ? " ✓" : " ✗");
+            any = true;
+        }
+        tvShopWorld.setText(any ? regSb.toString() : "本年度无需登记的活动");
+    }
+
+    /** 分项名称取当年生效活动名（避免「支付加成 2%」在新规则下显示旧费率）。 */
+    private String slotLabel(RuleSet rs, int y, String type, String fallback) {
+        for (RewardActivity a : rs.activitiesInYear(y)) {
+            if (a.enabled && a.type.equals(type)) return a.name;
+        }
+        return fallback;
+    }
+
+    private boolean overlapsYear(RewardActivity a, int yr) {
+        String ys = yr + "-01-01", ye = yr + "-12-31";
+        String st = a.startsOn == null || a.startsOn.isEmpty() ? "0000-01-01" : a.startsOn;
+        String en = a.endsOn == null || a.endsOn.isEmpty() ? "9999-12-31" : a.endsOn;
+        return en.compareTo(ys) >= 0 && st.compareTo(ye) <= 0;
     }
 
     private int daysOf(int y, int m) {

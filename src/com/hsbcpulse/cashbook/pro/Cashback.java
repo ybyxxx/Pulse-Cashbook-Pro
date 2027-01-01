@@ -5,18 +5,15 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 返现计算门面（v2.1.0 起规则来自 {@link RuleSet}，不再写死在代码里）。
+ * 返现计算门面（规则来自 {@link RuleSet}，不写死在代码里）。
  *
- * 保留原有静态 API 与常量，目的有二：
- * 1) 既有调用点（主页/编辑页/明细页/测试）无需改动；
- * 2) 内置规则与 v1.5.0 数值完全一致，LogicTest 56 项断言即为回归基线。
- *
- * 需要换规则时只调 {@link #setRules(RuleSet)}，无需改这里。
+ * 保留旧静态 API（布尔报名、四参预览）以兼容历史调用与回归测试；
+ * 2027 新能力（按活动登记日期、地区/渠道、Travel Guru）走 RegState 重载。
  */
 public final class Cashback {
 
-    // 以下常量为「内置规则」的镜像值，供 UI/测试直接引用；
-    // 运行期请优先使用 payCap()/worldCap()/diningCap()/threshold()，以跟随服务端规则。
+    // 以下常量为「2026 内置规则」的镜像值，供旧 UI/测试直接引用；
+    // 运行期请优先使用 rules() 中的数值。
     public static final double BASE_RATE = 0.004;
     public static final double PAY_RATE = 0.02;
     public static final double WORLD_RATE = 0.02;
@@ -67,10 +64,13 @@ public final class Cashback {
         return 0;
     }
 
-    /** 取某类活动的月度返现额度（无则 0）。 */
-    private static double rebateCapOf(String type) {
+    public static double payCap() { return spendCapOf(RewardActivity.TYPE_PAY_BONUS); }
+
+    public static double worldCap() { return spendCapOf(RewardActivity.TYPE_SHOP_WORLD); }
+
+    public static double diningCap() {
         for (RewardActivity a : rules.activities) {
-            if (a.type.equals(type) && RewardActivity.SCOPE_MONTH.equals(a.capScope)
+            if (a.type.equals(RewardActivity.TYPE_DINING) && RewardActivity.SCOPE_MONTH.equals(a.capScope)
                     && RewardActivity.LIMIT_REBATE.equals(a.capLimitType)) {
                 return a.capAmount;
             }
@@ -78,13 +78,7 @@ public final class Cashback {
         return 0;
     }
 
-    public static double payCap() { return spendCapOf(RewardActivity.TYPE_PAY_BONUS); }
-
-    public static double worldCap() { return spendCapOf(RewardActivity.TYPE_SHOP_WORLD); }
-
-    public static double diningCap() { return rebateCapOf(RewardActivity.TYPE_DINING); }
-
-    // ---------- 单笔计算 ----------
+    // ---------- 单笔计算（旧 API） ----------
 
     public static double cashbackOf(Order o, boolean thresholdMet, boolean shopWorldActive,
                                     double payCapRemaining, double worldCapRemaining,
@@ -122,7 +116,17 @@ public final class Cashback {
         return RuleEngine.computeYear(yearOrders, rules, shopWorldActive);
     }
 
-    // ---------- 额度消耗 ----------
+    /** 新 API：按报名登记状态（含登记日期、Guru 等级）计算全年。 */
+    public static Map<Long, OrderResult> computeYear(List<Order> yearOrders, RegState regs) {
+        return RuleEngine.computeYear(yearOrders, rules, regs);
+    }
+
+    /** Travel Guru 结果（未配置或未登记返回 registered=false）。 */
+    public static GuruEngine.Result guruResult(List<Order> yearOrders, RegState regs) {
+        return RuleEngine.evaluateGuru(yearOrders, rules, regs);
+    }
+
+    // ---------- 额度消耗（旧 API） ----------
 
     public static double[] capUsageBefore(List<Order> sortedYearOrders, String date,
                                           long excludeId, boolean shopWorldActive,
@@ -131,11 +135,31 @@ public final class Cashback {
                 shopWorldActive, monthThresholdMet);
     }
 
-    // ---------- 明细文案 ----------
+    // ---------- 备用文案 ----------
 
     public static String breakdown(Order o, boolean thresholdMet, boolean shopWorldActive,
                                    double payCapRemaining, double worldCapRemaining,
                                    double diningCapRemaining) {
+        double[] c = components(o, thresholdMet, shopWorldActive,
+                payCapRemaining, worldCapRemaining, diningCapRemaining);
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(Locale.US, "基础 %s%% ＝ %.2f",
+                RuleEngine.pct(rules.baseRate), c[0]));
+        if (c[1] > 0) sb.append(String.format(Locale.US, "\n支付加成 ＝ %.2f", c[1]));
+        if (c[2] > 0) sb.append(String.format(Locale.US, "\n赏世界 ＝ %.2f", c[2]));
+        if (c[3] > 0) sb.append(String.format(Locale.US, "\n餐饮加成 ＝ %.2f", c[3]));
+        return sb.toString();
+    }
+
+    public static String breakdown(Order o, boolean thresholdMet, boolean shopWorldActive) {
+        return breakdown(o, thresholdMet, shopWorldActive,
+                Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
+    }
+
+    /**
+     * 2027 版预览文案：按整年重算后的该单结果，列出各分项金额，并对未生效的活动给出原因提示。
+     */
+    public static String explain(Order o, OrderResult r, List<Order> yearOrders, RegState regs) {
         RuleSet rs = rules;
         double net = o.netAmount();
         StringBuilder sb = new StringBuilder();
@@ -145,81 +169,52 @@ public final class Cashback {
         }
         sb.append(String.format(Locale.US, "基础 %s%% ＝ %.2f",
                 RuleEngine.pct(rs.baseRate), round2(net * rs.baseRate)));
+        double[] c = r != null ? r.components : new double[RuleEngine.COMP_COUNT];
+        if (c.length > 1 && c[1] > 0) sb.append(String.format(Locale.US, "\n支付加成 ＝ %.2f", c[1]));
+        if (c.length > 2 && c[2] > 0) sb.append(String.format(Locale.US, "\n赏世界 ＝ %.2f", c[2]));
+        if (c.length > 3 && c[3] > 0) sb.append(String.format(Locale.US, "\n餐饮加成 ＝ %.2f", c[3]));
+        if (c.length > 4 && c[4] > 0) sb.append(String.format(Locale.US, "\nTravel Guru ＝ %.2f", c[4]));
 
         for (RewardActivity a : rs.activities) {
             if (!a.enabled || !a.appliesOn(o.date)) continue;
-            String rate = RuleEngine.pct(a.rate);
-
-            if (RewardActivity.TYPE_PAY_BONUS.equals(a.type)) {
-                if (!a.methodEligible(o)) continue;
-                String label = o.methodLabel();
-                if (Order.PAY_JUMP_UNION.equals(o.payMethod) && o.payConfirmed) {
-                    label = "自行确认 · " + label;
-                }
-                double eligible = RewardActivity.LIMIT_SPEND.equals(a.capLimitType)
-                        ? Math.min(net, Math.max(0, payCapRemaining)) : net;
-                sb.append(String.format(Locale.US, "\n支付加成 %s%%（%s）＝ %.2f",
-                        rate, label, round2(eligible * a.rate)));
-                if (a.capAmount > 0) {
-                    double used = Math.max(0, a.capAmount - payCapRemaining);
-                    if (used > 0 || eligible < net) {
-                        sb.append(String.format(Locale.US, "\n  支付额度已用 %,.0f / %,.0f", used, a.capAmount));
-                        if (eligible < net) {
-                            sb.append("（本单仅 ").append(format(eligible)).append(" 享加成）");
-                        }
-                    }
-                }
-            } else if (RewardActivity.TYPE_SHOP_WORLD.equals(a.type)) {
-                if (shopWorldActive && a.methodEligible(o)) {
-                    double eligible = RewardActivity.LIMIT_SPEND.equals(a.capLimitType)
-                            ? Math.min(net, Math.max(0, worldCapRemaining)) : net;
-                    sb.append(String.format(Locale.US, "\n赏世界 %s%%（年度已报名）＝ %.2f",
-                            rate, round2(eligible * a.rate)));
-                    if (a.capAmount > 0) {
-                        double used = Math.max(0, a.capAmount - worldCapRemaining);
-                        if (used > 0 || eligible < net) {
-                            sb.append(String.format(Locale.US, "\n  赏世界额度已用 %,.0f / %,.0f", used, a.capAmount));
-                            if (eligible < net) {
-                                sb.append("（本单仅 ").append(format(eligible)).append(" 享加成）");
-                            }
-                        }
-                    }
-                } else if (shopWorldActive) {
-                    sb.append(String.format(Locale.US,
-                            "\n赏世界 %s%% — 支付宝/微信默认不参与（可自行确认）", rate));
-                } else {
-                    sb.append(String.format(Locale.US, "\n赏世界 %s%% — 年度未报名，不生效", rate));
-                }
-            } else if (RewardActivity.TYPE_DINING.equals(a.type)) {
-                if (!o.dining) continue;
-                double need = a.minMonthlySpend > 0 ? a.minMonthlySpend : rs.diningThreshold;
-                if (thresholdMet) {
-                    double bonus = net * a.rate;
-                    double eligible = RewardActivity.LIMIT_REBATE.equals(a.capLimitType)
-                            ? Math.min(bonus, Math.max(0, diningCapRemaining)) : bonus;
-                    sb.append(String.format(Locale.US, "\n餐饮加成 %s%%（当月已满 %,.0f）＝ %.2f",
-                            rate, need, round2(eligible)));
-                    if (a.capAmount > 0) {
-                        double used = Math.max(0, a.capAmount - diningCapRemaining);
-                        if (used > 0 || eligible < bonus) {
-                            sb.append(String.format(Locale.US, "\n  餐饮月额度已用 %,.0f / %,.0f", used, a.capAmount));
-                            if (eligible < bonus) {
-                                sb.append("（本单仅 ").append(format(eligible)).append(" 享加成）");
-                            }
-                        }
-                    }
-                } else {
-                    sb.append(String.format(Locale.US, "\n餐饮加成 %s%% — 当月未满 %,.0f，暂不生效",
-                            rate, need));
+            if (a.requiresOptIn && !RuleEngine.optInOk(a, o, regs)) {
+                sb.append("\n· ").append(a.name).append("：未登记或尚未生效");
+                continue;
+            }
+            if (!a.qualifies(o)) {
+                sb.append("\n· ").append(a.name).append("：本单不符合资格（地区/渠道/支付/餐饮）");
+                continue;
+            }
+            if (a.minMonthlySpend > 0) {
+                double total = monthBasisTotal(a, o.date, yearOrders);
+                if (total < a.minMonthlySpend) {
+                    sb.append("\n· ").append(a.name).append("：本月累计 ").append(format(total))
+                            .append(" 未满 ").append(n0(a.minMonthlySpend)).append("，暂不生效");
                 }
             }
+        }
+        GuruProgram gp = rs.guru();
+        if (gp != null) {
+            String gid = regs == null ? "" : regs.regDate(gp.id);
+            if (gid.isEmpty()) sb.append("\n· ").append(gp.name).append("：未登记");
         }
         return sb.toString();
     }
 
-    public static String breakdown(Order o, boolean thresholdMet, boolean shopWorldActive) {
-        return breakdown(o, thresholdMet, shopWorldActive,
-                Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
+    private static double monthBasisTotal(RewardActivity a, String date, List<Order> yearOrders) {
+        if (yearOrders == null || date == null || date.length() < 7) return 0;
+        String month = date.substring(0, 7);
+        double sum = 0;
+        for (Order x : yearOrders) {
+            if (x.date == null || x.date.length() < 7 || !x.date.substring(0, 7).equals(month)) continue;
+            if (RewardActivity.BASIS_ELIGIBLE.equals(a.thresholdBasis)) {
+                if (!a.qualifies(x)) continue;
+            } else if (RewardActivity.BASIS_REGION.equals(a.thresholdBasis)) {
+                if (x.region == null || a.thresholdRegions == null || !a.thresholdRegions.contains(x.region)) continue;
+            }
+            sum += x.netAmount();
+        }
+        return sum;
     }
 
     // ---------- 工具 ----------
@@ -240,7 +235,7 @@ public final class Cashback {
     /** 单笔订单批量计算结果。 */
     public static class OrderResult {
         public double cashback;
-        /** [基础, 支付加成, 赏世界, 餐饮] */
-        public double[] components = new double[4];
+        /** [基础, 支付加成, 赏世界, 餐饮, Travel Guru] */
+        public double[] components = new double[RuleEngine.COMP_COUNT];
     }
 }

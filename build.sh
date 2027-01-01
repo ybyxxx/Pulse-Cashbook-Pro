@@ -3,11 +3,11 @@
 set -e
 
 ROOT="$(cd "$(dirname "$0")" && pwd -W)"
-TC="C:/Users/GAFA2279/WorkBuddy/2026-11-09-12-47-17/android-toolchain"
-export JAVA_HOME="$TC/jdk-extract/jdk-17.0.13+11"
+TC="C:/Users/Administrator/toolchain"
+export JAVA_HOME="$TC/jdk17/jdk-17.0.21.1+2"
 export PATH="$JAVA_HOME/bin:$PATH"
-ANDROID_JAR="$TC/sdk/platforms/android-35/android.jar"
-BT="$TC/sdk/build-tools/35.0.0"
+ANDROID_JAR="$TC/android-sdk/platforms/android-35/android.jar"
+BT="$TC/android-sdk/build-tools/35.0.0"
 AAPT2="$BT/aapt2.exe"
 
 OUT="$ROOT/build"
@@ -28,8 +28,8 @@ echo "== 2/7 aapt2 link =="
   --java "$OUT/gen" \
   --min-sdk-version 26 \
   --target-sdk-version 35 \
-  --version-code 25 \
-  --version-name 2.2.2 \
+  --version-code 27 \
+  --version-name 2.3.2 \
   --auto-add-overlay \
   "$OUT/compiled"/*.flat
 

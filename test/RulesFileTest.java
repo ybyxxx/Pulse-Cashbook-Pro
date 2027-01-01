@@ -65,6 +65,22 @@ public class RulesFileTest {
                 RuleEngine.cashbackOf(o, rs, true, true, 80000, 100000, 80),
                 RuleEngine.cashbackOf(o, builtin, true, true, 80000, 100000, 80));
 
+        // 2027 新字段与 Guru 计划一致性
+        for (String id : new String[]{"pulse_special_2027", "redhot_dining_mainland_2027", "shop_world_2027"}) {
+            RewardActivity ra = rs.findById(id), rb = builtin.findById(id);
+            check("2027 " + id + " 存在", ra != null && rb != null, true);
+            if (ra == null || rb == null) continue;
+            check(id + " regions", String.join(",", ra.regions), String.join(",", rb.regions));
+            check(id + " 门槛口径", ra.thresholdBasis, rb.thresholdBasis);
+            check(id + " 门槛时机", ra.thresholdTiming, rb.thresholdTiming);
+            check(id + " 报名规则", ra.optInRule, rb.optInRule);
+            check(id + " 有效期一致", ra.startsOn + "~" + ra.endsOn, rb.startsOn + "~" + rb.endsOn);
+        }
+        check("规则含 Guru 计划", rs.guru() != null, true);
+        check("Guru 等级数一致",
+                rs.guru() != null ? rs.guru().tiers.size() : -1,
+                builtin.guru() != null ? builtin.guru().tiers.size() : -2);
+
         System.out.println("---- " + passed + " passed, " + failed + " failed ----");
         if (failed > 0) System.exit(1);
     }

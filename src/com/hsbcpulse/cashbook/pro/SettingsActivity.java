@@ -75,6 +75,19 @@ public class SettingsActivity extends Activity {
             public void onClick(View v) { showRulesDialog(); }
         });
 
+        // 年度进度折算口径开关（关 = 固定月均+时间进度；开 = 剩余月份动态摊）
+        final android.widget.Switch switchPace = findViewById(R.id.switch_annual_pace);
+        switchPace.setChecked(Prefs.isAnnualDynamicPace(this));
+        switchPace.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                Prefs.setAnnualDynamicPace(SettingsActivity.this, isChecked);
+                Toast.makeText(SettingsActivity.this,
+                        isChecked ? "年度进度改为按剩余月份动态折算" : "年度进度改为固定月均 + 时间进度",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+
         // 迎新活动模式开关
         final android.widget.Switch switchWelcome = findViewById(R.id.switch_welcome);
         switchWelcome.setChecked(Prefs.isWelcomeEnabled(this));
